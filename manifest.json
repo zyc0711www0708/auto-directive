@@ -1,0 +1,14 @@
+{
+  "display_name": "自动指令",
+  "loading_order": 20,
+  "js": "index.js",
+  "css": "style.css",
+  "author": "zyc0711www0708",
+  "version": "1.0.0",
+  "homePage": "https://github.com/zyc0711www0708/auto-directive",
+  "auto_update": true,
+  "hooks": {
+    "disable": "onAutoDirectiveDisable",
+    "delete": "onAutoDirectiveDisable"
+  }
+}
