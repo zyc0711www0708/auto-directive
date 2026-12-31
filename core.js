@@ -1,4 +1,4 @@
-export const VERSION = '1.0.0';
+export const VERSION = '1.0.1';
 export const STORE_KEY = 'auto_directive_v1';
 export const LEGACY_STORE_KEY = 'auto_instruction_appender';
 export const UNGROUPED_ID = 'grp_ungrouped';

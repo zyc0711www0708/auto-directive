@@ -291,3 +291,14 @@ test('self-update helpers compare versions, detect folders, fall back to jsDeliv
     /管理员账号/,
   );
 });
+
+test('modal and overlay mount as independent siblings with explicit top positioning', () => {
+  const styleSrc = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(indexSrc, /overlay\.appendChild\(modal\)/);
+  assert.doesNotMatch(indexSrc, /role:\s*['"]dialog['"]/);
+  assert.match(indexSrc, /document\.body\.appendChild\(overlay\);\s*document\.body\.appendChild\(modal\);/);
+  assert.match(indexSrc, /function syncModalViewport\s*\(/);
+  assert.match(styleSrc, /#ad-modal\s*\{[\s\S]*?top:\s*54px\s*!important;/);
+  assert.doesNotMatch(styleSrc, /translateY\(-50%\)/);
+  assert.doesNotMatch(styleSrc, /#ad-overlay\s*\{[^}]*align-items:\s*center/);
+});

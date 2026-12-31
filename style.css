@@ -1,32 +1,44 @@
 /* 自动指令（Auto Directive）—— 轻量磨砂、高呼吸感样式，全部选择器隔离在 #ad-* / .ad-* */
 
 #ad-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 2147483250;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 14px;
-  background: rgba(12, 15, 22, 0.42);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  z-index: 2147483250 !important;
+  background: rgba(12, 15, 22, 0.46) !important;
+  backdrop-filter: blur(5px) !important;
+  -webkit-backdrop-filter: blur(5px) !important;
 }
-#ad-overlay[hidden] { display: none !important; }
+#ad-overlay[hidden],
+#ad-modal[hidden] { display: none !important; }
 
 #ad-modal {
-  position: relative;
-  z-index: 2147483251;
-  width: min(680px, 94vw);
-  height: min(760px, 86dvh);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  position: fixed !important;
+  top: 54px !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: translateX(-50%) !important;
+  margin: 0 !important;
+  z-index: 2147483251 !important;
+  width: min(680px, calc(100vw - 20px)) !important;
+  height: min(740px, calc(100vh - 88px)) !important;
+  max-height: calc(100vh - 88px) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
   border-radius: 16px;
-  background: var(--SmartThemeBlurTintColor, rgba(28, 32, 40, 0.90));
+  background: var(--SmartThemeBlurTintColor, rgba(28, 32, 40, 0.92));
   color: var(--SmartThemeBodyColor, #e9edf4);
   border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
-  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.36);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   font-size: 13.5px;
@@ -394,6 +406,11 @@
   overflow: hidden;
   word-break: break-word;
 }
+.ad-card-summary.is-primary {
+  opacity: 0.92;
+  font-size: 13px;
+  -webkit-line-clamp: 3;
+}
 .ad-card-meta {
   display: flex;
   align-items: center;
@@ -656,12 +673,15 @@
 /* 内部轻弹层（预览 / 移组 / 设置与更新 / 分组名 / 确认） */
 .ad-sheet-backdrop {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
   z-index: 40;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 14px;
+  padding: 28px 14px 14px;
   background: rgba(8, 11, 18, 0.56);
   backdrop-filter: blur(4px);
 }
@@ -798,10 +818,14 @@
 }
 
 @media (max-width: 640px) {
-  #ad-overlay { padding: 8px; }
   #ad-modal {
-    width: 94vw;
-    height: min(86dvh, 720px);
+    top: 50px !important;
+    left: 3vw !important;
+    transform: none !important;
+    width: 94vw !important;
+    max-width: 94vw !important;
+    height: calc(100vh - 78px) !important;
+    max-height: calc(100vh - 78px) !important;
     border-radius: 14px;
   }
   .ad-header { padding: 10px 12px; }

@@ -32,7 +32,7 @@ import {
   runSelfUpdate,
 } from './self-update.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const WAND_BTN_ID = 'ad-menu-btn';
 const WAND_LIVE_FLAG = '__adWandLive';
 const OVERLAY_ID = 'ad-overlay';
@@ -148,8 +148,30 @@ function notifyToast(message, type = 'info') {
 }
 
 function isModalVisible() {
+  const modal = document.getElementById(MODAL_ID);
+  return Boolean(modal && !modal.hidden);
+}
+
+function syncModalViewport() {
+  const modal = document.getElementById(MODAL_ID);
   const overlay = document.getElementById(OVERLAY_ID);
-  return Boolean(overlay && !overlay.hidden);
+  const vw = Math.round(globalThis.window?.visualViewport?.width || globalThis.window?.innerWidth || 0);
+  const vh = Math.round(globalThis.window?.visualViewport?.height || globalThis.window?.innerHeight || 0);
+  if (overlay && vh > 0) {
+    overlay.style.setProperty('top', '0px', 'important');
+    overlay.style.setProperty('left', '0px', 'important');
+    overlay.style.setProperty('width', `${vw || 390}px`, 'important');
+    overlay.style.setProperty('height', `${vh}px`, 'important');
+  }
+  if (modal && vh > 0) {
+    const isNarrow = vw > 0 && vw <= 640;
+    const topPx = isNarrow ? 50 : 54;
+    const bottomReserve = isNarrow ? 26 : 34;
+    const maxH = Math.max(260, Math.min(isNarrow ? 760 : 740, vh - topPx - bottomReserve));
+    modal.style.setProperty('top', `${topPx}px`, 'important');
+    modal.style.setProperty('height', `${maxH}px`, 'important');
+    modal.style.setProperty('max-height', `${maxH}px`, 'important');
+  }
 }
 
 function el(tag, attrs = {}, children = []) {
@@ -171,7 +193,7 @@ function el(tag, attrs = {}, children = []) {
 
 function buildModalDOM() {
   const overlay = el('div', { id: OVERLAY_ID, hidden: true });
-  const modal = el('div', { id: MODAL_ID, role: 'dialog', 'aria-modal': 'true', 'aria-label': '自动指令' });
+  const modal = el('div', { id: MODAL_ID, 'aria-label': '自动指令', hidden: true });
 
   modal.innerHTML = `
     <section class="ad-view" id="ad-view-list">
@@ -399,26 +421,31 @@ function buildModalDOM() {
     <div class="ad-toast" id="ad-toast"></div>
   `;
 
-  overlay.appendChild(modal);
-  bindModalEvents(overlay);
-  return overlay;
+  bindModalEvents(overlay, modal);
+  return { overlay, modal };
 }
 
 function ensureModalMounted() {
   if (!document.body) return null;
   let overlay = document.getElementById(OVERLAY_ID);
-  if (!overlay) {
-    overlay = buildModalDOM();
+  let modal = document.getElementById(MODAL_ID);
+  if (!overlay || !modal) {
+    overlay?.remove?.();
+    modal?.remove?.();
+    const built = buildModalDOM();
+    overlay = built.overlay;
+    modal = built.modal;
     document.body.appendChild(overlay);
+    document.body.appendChild(modal);
   }
-  return overlay;
+  return modal;
 }
 
-function bindModalEvents(overlay) {
-  const q = sel => overlay.querySelector(sel);
+function bindModalEvents(overlay, modal) {
+  const q = sel => modal.querySelector(sel);
 
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) closeModal();
+  overlay.addEventListener('click', closeModal);
+  modal.addEventListener('click', (e) => {
     if (!e.target.closest('.ad-group-more-wrap')) {
       runtime.groupMenuOpen = false;
       const pop = q('#ad-group-popover');
@@ -464,7 +491,7 @@ function bindModalEvents(overlay) {
     renderList();
   });
 
-  overlay.querySelectorAll('.ad-seg-btn').forEach(btn => {
+  modal.querySelectorAll('.ad-seg-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const store = getStore();
       store.viewMode = btn.dataset.view === 'all' ? 'all' : 'group';
@@ -479,7 +506,7 @@ function bindModalEvents(overlay) {
     q('#ad-group-popover').hidden = !runtime.groupMenuOpen;
   });
 
-  overlay.querySelectorAll('[data-group-act]').forEach(btn => {
+  modal.querySelectorAll('[data-group-act]').forEach(btn => {
     btn.addEventListener('click', () => {
       runtime.groupMenuOpen = false;
       q('#ad-group-popover').hidden = true;
@@ -530,7 +557,7 @@ function bindModalEvents(overlay) {
       onDone: (group) => populateEditorGroupSelect(group.id),
     });
   });
-  overlay.querySelectorAll('.ad-mode-btn').forEach(btn => {
+  modal.querySelectorAll('.ad-mode-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       runtime.editorDraftMode = btn.dataset.mode;
       if (runtime.editorDraftMode === 'char' && !runtime.editorDraftBound.length) {
@@ -578,7 +605,7 @@ function bindModalEvents(overlay) {
   });
 
   // 通用关闭弹层按钮
-  overlay.querySelectorAll('[data-close-sheet]').forEach(btn => {
+  modal.querySelectorAll('[data-close-sheet]').forEach(btn => {
     btn.addEventListener('click', () => {
       const sheet = q(`#${btn.dataset.closeSheet}`);
       if (sheet) sheet.hidden = true;
@@ -691,15 +718,15 @@ function bindModalEvents(overlay) {
 }
 
 function paintUpdateUI() {
-  const overlay = document.getElementById(OVERLAY_ID);
-  if (!overlay) return;
+  const modal = document.getElementById(MODAL_ID);
+  if (!modal) return;
   const u = runtime.update;
-  const dot = overlay.querySelector('#ad-update-dot');
-  const banner = overlay.querySelector('#ad-update-banner');
-  const bannerText = overlay.querySelector('#ad-update-banner-text');
-  const status = overlay.querySelector('#ad-update-status');
-  const doBtn = overlay.querySelector('#ad-btn-do-update');
-  const bannerBtn = overlay.querySelector('#ad-btn-banner-update');
+  const dot = modal.querySelector('#ad-update-dot');
+  const banner = modal.querySelector('#ad-update-banner');
+  const bannerText = modal.querySelector('#ad-update-banner-text');
+  const status = modal.querySelector('#ad-update-status');
+  const doBtn = modal.querySelector('#ad-btn-do-update');
+  const bannerBtn = modal.querySelector('#ad-btn-banner-update');
 
   if (dot) dot.hidden = !u.available;
   if (banner) banner.hidden = !u.available;
@@ -785,13 +812,13 @@ async function performSelfUpdate() {
 }
 
 function renderSettingsStatus() {
-  const overlay = document.getElementById(OVERLAY_ID);
-  if (!overlay) return;
+  const modal = document.getElementById(MODAL_ID);
+  if (!modal) return;
   const store = getStore();
-  overlay.querySelector('#ad-chk-auto-update').checked = store.autoCheckUpdate !== false;
+  modal.querySelector('#ad-chk-auto-update').checked = store.autoCheckUpdate !== false;
   const legacyRaw = getContext()?.extensionSettings?.[LEGACY_STORE_KEY];
   const info = extractLegacyData(legacyRaw);
-  const statusEl = overlay.querySelector('#ad-legacy-status');
+  const statusEl = modal.querySelector('#ad-legacy-status');
   if (statusEl) {
     statusEl.textContent = info.exists
       ? `检测到旧版数据区（共 ${info.items.length} 条指令，旧数据原封未动）。`
@@ -801,31 +828,31 @@ function renderSettingsStatus() {
 }
 
 function renderListView() {
-  const overlay = document.getElementById(OVERLAY_ID);
-  if (!overlay) return;
+  const modal = document.getElementById(MODAL_ID);
+  if (!modal) return;
   try {
     const store = getStore();
     const charCtx = currentCharCtx();
 
     const activeCount = store.items.filter(i => isItemActiveForChar(i, charCtx) && String(i.text).trim()).length;
-    const livePill = overlay.querySelector('#ad-btn-live');
+    const livePill = modal.querySelector('#ad-btn-live');
     livePill.textContent = `生效 ${activeCount} 条`;
     livePill.classList.toggle('is-zero', activeCount === 0);
 
-    overlay.querySelector('#ad-chk-stealth').checked = store.stealthMode;
+    modal.querySelector('#ad-chk-stealth').checked = store.stealthMode;
 
-    overlay.querySelectorAll('.ad-seg-btn').forEach(btn => {
+    modal.querySelectorAll('.ad-seg-btn').forEach(btn => {
       btn.classList.toggle('is-active', btn.dataset.view === store.viewMode);
     });
     const isAll = store.viewMode === 'all';
-    overlay.querySelector('#ad-wrap-pin-on').hidden = !isAll;
-    overlay.querySelector('#ad-chk-pin-on').checked = store.pinEnabledOnTop;
-    overlay.querySelector('#ad-group-bar').hidden = isAll;
+    modal.querySelector('#ad-wrap-pin-on').hidden = !isAll;
+    modal.querySelector('#ad-chk-pin-on').checked = store.pinEnabledOnTop;
+    modal.querySelector('#ad-group-bar').hidden = isAll;
 
     if (!isAll) {
-      renderGroupStrip(overlay, store);
+      renderGroupStrip(modal, store);
     }
-    renderList(overlay, store, charCtx);
+    renderList(modal, store, charCtx);
     paintUpdateUI();
   } catch (err) {
     console.error('[自动指令] 渲染列表失败', err);
@@ -833,11 +860,11 @@ function renderListView() {
   }
 }
 
-function renderGroupStrip(overlay, store) {
+function renderGroupStrip(modal, store) {
   if (!store.groups.some(g => g.id === store.activeGroupId)) {
     store.activeGroupId = store.groups[0]?.id || UNGROUPED_ID;
   }
-  const strip = overlay.querySelector('#ad-group-strip');
+  const strip = modal.querySelector('#ad-group-strip');
   strip.innerHTML = '';
 
   for (const g of store.groups) {
@@ -867,21 +894,21 @@ function renderGroupStrip(overlay, store) {
 
   const cur = store.groups.find(g => g.id === store.activeGroupId);
   const locked = !cur || cur.locked || cur.id === UNGROUPED_ID;
-  overlay.querySelector('#ad-act-rename').hidden = locked;
-  overlay.querySelector('#ad-act-delete').hidden = locked;
+  modal.querySelector('#ad-act-rename').hidden = locked;
+  modal.querySelector('#ad-act-delete').hidden = locked;
 }
 
-function renderList(overlayArg, storeArg, charCtxArg) {
-  const overlay = overlayArg instanceof Element ? overlayArg : document.getElementById(OVERLAY_ID);
-  if (!overlay) return;
+function renderList(modalArg, storeArg, charCtxArg) {
+  const modal = modalArg instanceof Element ? modalArg : document.getElementById(MODAL_ID);
+  if (!modal) return;
   const store = storeArg || getStore();
   const charCtx = charCtxArg || currentCharCtx();
 
-  const listEl = overlay.querySelector('#ad-list');
+  const listEl = modal.querySelector('#ad-list');
   listEl.innerHTML = '';
 
-  const kw = String(overlay.querySelector('#ad-search-input')?.value || '').trim().toLowerCase();
-  const onlyOn = Boolean(overlay.querySelector('#ad-chk-only-on')?.checked);
+  const kw = String(modal.querySelector('#ad-search-input')?.value || '').trim().toLowerCase();
+  const onlyOn = Boolean(modal.querySelector('#ad-chk-only-on')?.checked);
 
   let items = store.items.filter(item => {
     if (store.viewMode === 'group' && item.groupId !== store.activeGroupId) return false;
@@ -935,15 +962,23 @@ function renderList(overlayArg, storeArg, charCtxArg) {
       metaChildren.unshift(el('span', { className: 'ad-meta-pill', textContent: groupNameById(store, item.groupId) }));
     }
 
+    const hasCustomTitle = Boolean(String(item.title ?? '').trim());
+    const bodyChildren = hasCustomTitle
+      ? [
+          el('div', { className: 'ad-card-title', textContent: String(item.title).trim() }),
+          el('div', { className: 'ad-card-summary', textContent: item.text }),
+          el('div', { className: 'ad-card-meta' }, metaChildren),
+        ]
+      : [
+          el('div', { className: 'ad-card-summary is-primary', textContent: item.text }),
+          el('div', { className: 'ad-card-meta' }, metaChildren),
+        ];
+
     const body = el('div', {
       className: 'ad-card-body',
       title: '点击打开大编辑页',
       onClick: () => openEditor(item.id),
-    }, [
-      el('div', { className: 'ad-card-title', textContent: displayTitle(item) }),
-      el('div', { className: 'ad-card-summary', textContent: item.text }),
-      el('div', { className: 'ad-card-meta' }, metaChildren),
-    ]);
+    }, bodyChildren);
 
     const starBtn = el('button', {
       type: 'button',
@@ -1010,10 +1045,10 @@ function renderList(overlayArg, storeArg, charCtxArg) {
 }
 
 function populateEditorGroupSelect(selectedId) {
-  const overlay = document.getElementById(OVERLAY_ID);
-  if (!overlay) return;
+  const modal = document.getElementById(MODAL_ID);
+  if (!modal) return;
   const store = getStore();
-  const sel = overlay.querySelector('#ad-ed-group');
+  const sel = modal.querySelector('#ad-ed-group');
   sel.innerHTML = '';
   for (const g of store.groups) {
     sel.appendChild(el('option', { value: g.id, textContent: g.name }));
@@ -1022,16 +1057,16 @@ function populateEditorGroupSelect(selectedId) {
 }
 
 function renderEditorModeUI() {
-  const overlay = document.getElementById(OVERLAY_ID);
-  if (!overlay) return;
+  const modal = document.getElementById(MODAL_ID);
+  if (!modal) return;
   const charCtx = currentCharCtx();
 
-  overlay.querySelectorAll('.ad-mode-btn').forEach(btn => {
+  modal.querySelectorAll('.ad-mode-btn').forEach(btn => {
     btn.classList.toggle('is-active', btn.dataset.mode === runtime.editorDraftMode);
   });
 
-  const bindBox = overlay.querySelector('#ad-ed-bind-box');
-  const desc = overlay.querySelector('#ad-ed-mode-desc');
+  const bindBox = modal.querySelector('#ad-ed-bind-box');
+  const desc = modal.querySelector('#ad-ed-mode-desc');
 
   if (runtime.editorDraftMode === 'global') {
     bindBox.hidden = true;
@@ -1039,7 +1074,7 @@ function renderEditorModeUI() {
   } else if (runtime.editorDraftMode === 'char') {
     bindBox.hidden = false;
     desc.textContent = '绑定角色：切到绑定角色自动开启，切到其他角色自动关闭（兼容旧版绑定）。';
-    const chips = overlay.querySelector('#ad-ed-bind-chips');
+    const chips = modal.querySelector('#ad-ed-bind-chips');
     chips.innerHTML = '';
     if (!runtime.editorDraftBound.length) {
       chips.textContent = '暂未绑定角色，点击下方按钮绑定当前角色。';
@@ -1059,7 +1094,7 @@ function renderEditorModeUI() {
       }
     }
     const boundHere = isItemBoundToChar({ boundChars: runtime.editorDraftBound }, charCtx);
-    overlay.querySelector('#ad-ed-toggle-bind').textContent = charCtx.keys.length
+    modal.querySelector('#ad-ed-toggle-bind').textContent = charCtx.keys.length
       ? (boundHere ? `解绑当前角色（${charCtx.name}）` : `一键绑定当前角色（${charCtx.name}）`)
       : '未检测到当前角色';
   } else {
@@ -1069,20 +1104,20 @@ function renderEditorModeUI() {
 }
 
 function openEditor(id = null) {
-  const overlay = ensureModalMounted();
-  if (!overlay) return;
+  const modal = ensureModalMounted();
+  if (!modal) return;
   const store = getStore();
   runtime.editingId = id;
   const isNew = !id;
   const existing = isNew ? null : store.items.find(i => i.id === id);
 
-  overlay.querySelector('#ad-ed-heading').textContent = isNew ? '新建指令' : '编辑指令';
-  overlay.querySelector('#ad-ed-delete').hidden = isNew;
-  overlay.querySelector('#ad-ed-save').textContent = isNew ? '创建指令' : '保存修改';
-  overlay.querySelector('#ad-ed-title').value = existing ? (existing.title || '') : '';
-  overlay.querySelector('#ad-ed-text').value = existing ? existing.text : '';
-  overlay.querySelector('#ad-ed-count').textContent = `${overlay.querySelector('#ad-ed-text').value.length} 字`;
-  overlay.querySelector('#ad-ed-enabled').checked = existing ? existing.enabled : true;
+  modal.querySelector('#ad-ed-heading').textContent = isNew ? '新建指令' : '编辑指令';
+  modal.querySelector('#ad-ed-delete').hidden = isNew;
+  modal.querySelector('#ad-ed-save').textContent = isNew ? '创建指令' : '保存修改';
+  modal.querySelector('#ad-ed-title').value = existing ? (existing.title || '') : '';
+  modal.querySelector('#ad-ed-text').value = existing ? existing.text : '';
+  modal.querySelector('#ad-ed-count').textContent = `${modal.querySelector('#ad-ed-text').value.length} 字`;
+  modal.querySelector('#ad-ed-enabled').checked = existing ? existing.enabled : true;
 
   const defaultGroupId = existing
     ? existing.groupId
@@ -1093,33 +1128,33 @@ function openEditor(id = null) {
   runtime.editorDraftBound = existing ? [...existing.boundChars] : [];
   renderEditorModeUI();
 
-  overlay.querySelector('#ad-view-list').hidden = true;
-  overlay.querySelector('#ad-view-editor').hidden = false;
-  setTimeout(() => overlay.querySelector('#ad-ed-text')?.focus(), 40);
+  modal.querySelector('#ad-view-list').hidden = true;
+  modal.querySelector('#ad-view-editor').hidden = false;
+  setTimeout(() => modal.querySelector('#ad-ed-text')?.focus(), 40);
 }
 
 function closeEditor() {
-  const overlay = document.getElementById(OVERLAY_ID);
-  if (!overlay) return;
-  overlay.querySelector('#ad-view-editor').hidden = true;
-  overlay.querySelector('#ad-view-list').hidden = false;
+  const modal = document.getElementById(MODAL_ID);
+  if (!modal) return;
+  modal.querySelector('#ad-view-editor').hidden = true;
+  modal.querySelector('#ad-view-list').hidden = false;
   runtime.editingId = null;
   renderListView();
 }
 
 function saveEditor() {
-  const overlay = document.getElementById(OVERLAY_ID);
-  if (!overlay) return;
-  const text = overlay.querySelector('#ad-ed-text').value.trim();
+  const modal = document.getElementById(MODAL_ID);
+  if (!modal) return;
+  const text = modal.querySelector('#ad-ed-text').value.trim();
   if (!text) {
     notifyToast('指令正文不能为空', 'warning');
-    overlay.querySelector('#ad-ed-text').focus();
+    modal.querySelector('#ad-ed-text').focus();
     return;
   }
   const store = getStore();
-  const title = overlay.querySelector('#ad-ed-title').value.trim();
-  const groupId = overlay.querySelector('#ad-ed-group').value || UNGROUPED_ID;
-  const enabled = Boolean(overlay.querySelector('#ad-ed-enabled').checked);
+  const title = modal.querySelector('#ad-ed-title').value.trim();
+  const groupId = modal.querySelector('#ad-ed-group').value || UNGROUPED_ID;
+  const enabled = Boolean(modal.querySelector('#ad-ed-enabled').checked);
   const isDefault = runtime.editorDraftMode === 'global';
   const boundChars = runtime.editorDraftMode === 'char' ? [...runtime.editorDraftBound] : [];
 
@@ -1142,12 +1177,12 @@ function saveEditor() {
 }
 
 function openMoveSheet(item) {
-  const overlay = ensureModalMounted();
-  if (!overlay) return;
+  const modal = ensureModalMounted();
+  if (!modal) return;
   const store = getStore();
   runtime.movingItemId = item.id;
-  overlay.querySelector('#ad-move-title').textContent = `移动：${displayTitle(item)}`;
-  const list = overlay.querySelector('#ad-move-list');
+  modal.querySelector('#ad-move-title').textContent = `移动：${displayTitle(item)}`;
+  const list = modal.querySelector('#ad-move-list');
   list.innerHTML = '';
 
   for (const g of store.groups) {
@@ -1159,7 +1194,7 @@ function openMoveSheet(item) {
         const res = moveItemToGroup(store, item.id, g.id);
         if (!res.ok) return notifyToast(res.error, 'warning');
         saveSettings();
-        overlay.querySelector('#ad-sheet-move').hidden = true;
+        modal.querySelector('#ad-sheet-move').hidden = true;
         if (res.changed) notifyToast(`已移入「${g.name}」`, 'success');
         renderListView();
       },
@@ -1168,37 +1203,37 @@ function openMoveSheet(item) {
       el('span', { textContent: isCur ? '当前所在' : '移入 →', style: 'font-size:11.5px;opacity:0.75;' }),
     ]));
   }
-  overlay.querySelector('#ad-sheet-move').hidden = false;
+  modal.querySelector('#ad-sheet-move').hidden = false;
 }
 
 function openPreviewSheet() {
-  const overlay = ensureModalMounted();
-  if (!overlay) return;
+  const modal = ensureModalMounted();
+  if (!modal) return;
   const store = getStore();
   const charCtx = currentCharCtx();
   const active = store.items.filter(i => isItemActiveForChar(i, charCtx) && String(i.text).trim());
   const text = getActiveInstructionText(store, charCtx);
   const suffix = text ? buildAppendedSuffix(text, store.stealthMode) : '';
-  overlay.querySelector('#ad-preview-meta').textContent =
+  modal.querySelector('#ad-preview-meta').textContent =
     `当前角色：${charCtx.name} · 生效 ${active.length} 条 · 模式：${store.stealthMode ? '隐身 HTML 注释' : '可见引用块'}`;
-  overlay.querySelector('#ad-preview-out').textContent = suffix
+  modal.querySelector('#ad-preview-out').textContent = suffix
     ? `你的正常消息正文...${suffix}`
     : '（当前没有任何生效指令，发送消息时不会附加任何内容。）';
-  overlay.querySelector('#ad-sheet-preview').hidden = false;
+  modal.querySelector('#ad-sheet-preview').hidden = false;
 }
 
 function openSettingsSheet() {
-  const overlay = ensureModalMounted();
-  if (!overlay) return;
+  const modal = ensureModalMounted();
+  if (!modal) return;
   renderSettingsStatus();
-  overlay.querySelector('#ad-sheet-settings').hidden = false;
+  modal.querySelector('#ad-sheet-settings').hidden = false;
 }
 
 function openGroupDialog({ mode = 'create', group = null, onDone = null } = {}) {
-  const overlay = ensureModalMounted();
-  if (!overlay) return;
-  overlay.querySelector('#ad-group-dlg-title').textContent = mode === 'rename' ? '重命名分组' : '新建分组';
-  const input = overlay.querySelector('#ad-group-dlg-input');
+  const modal = ensureModalMounted();
+  if (!modal) return;
+  modal.querySelector('#ad-group-dlg-title').textContent = mode === 'rename' ? '重命名分组' : '新建分组';
+  const input = modal.querySelector('#ad-group-dlg-input');
   input.value = group ? group.name : '';
   runtime.groupDialogCb = (name) => {
     const store = getStore();
@@ -1220,27 +1255,30 @@ function openGroupDialog({ mode = 'create', group = null, onDone = null } = {}) 
     if (onDone) onDone(res.group);
     return true;
   };
-  overlay.querySelector('#ad-sheet-group').hidden = false;
+  modal.querySelector('#ad-sheet-group').hidden = false;
   setTimeout(() => input.focus(), 40);
 }
 
 function openConfirmDialog(title, bodyText, onOk) {
-  const overlay = ensureModalMounted();
-  if (!overlay) return;
-  overlay.querySelector('#ad-confirm-title').textContent = title;
-  overlay.querySelector('#ad-confirm-body').textContent = bodyText;
+  const modal = ensureModalMounted();
+  if (!modal) return;
+  modal.querySelector('#ad-confirm-title').textContent = title;
+  modal.querySelector('#ad-confirm-body').textContent = bodyText;
   runtime.confirmCb = onOk;
-  overlay.querySelector('#ad-sheet-confirm').hidden = false;
+  modal.querySelector('#ad-sheet-confirm').hidden = false;
 }
 
 function openModal() {
   try {
-    const overlay = ensureModalMounted();
-    if (!overlay) return;
+    const modal = ensureModalMounted();
+    const overlay = document.getElementById(OVERLAY_ID);
+    if (!modal || !overlay) return;
     getStore();
-    overlay.querySelector('#ad-view-editor').hidden = true;
-    overlay.querySelector('#ad-view-list').hidden = false;
+    modal.querySelector('#ad-view-editor').hidden = true;
+    modal.querySelector('#ad-view-list').hidden = false;
     overlay.hidden = false;
+    modal.hidden = false;
+    syncModalViewport();
     renderListView();
   } catch (err) {
     console.error('[自动指令] 打开面板失败', err);
@@ -1250,7 +1288,9 @@ function openModal() {
 
 function closeModal() {
   const overlay = document.getElementById(OVERLAY_ID);
+  const modal = document.getElementById(MODAL_ID);
   if (overlay) overlay.hidden = true;
+  if (modal) modal.hidden = true;
 }
 
 /** 魔棒菜单按钮存活自检与重建（搭配文档级事件委托，绝不因重画/克隆失效）。 */
@@ -1356,10 +1396,16 @@ function onDocumentKeydown(event) {
   }
 }
 
+function onViewportResize() {
+  if (isModalVisible()) syncModalViewport();
+}
+
 function bindGlobalListeners() {
   if (runtime.listenersBound) return;
   document.addEventListener('click', onDocumentClick, true);
   document.addEventListener('keydown', onDocumentKeydown, true);
+  globalThis.window?.addEventListener?.('resize', onViewportResize);
+  globalThis.window?.visualViewport?.addEventListener?.('resize', onViewportResize);
   runtime.listenersBound = true;
 }
 
@@ -1444,6 +1490,8 @@ export function onAutoDirectiveDisable() {
   if (runtime.listenersBound) {
     document.removeEventListener('click', onDocumentClick, true);
     document.removeEventListener('keydown', onDocumentKeydown, true);
+    globalThis.window?.removeEventListener?.('resize', onViewportResize);
+    globalThis.window?.visualViewport?.removeEventListener?.('resize', onViewportResize);
     runtime.listenersBound = false;
   }
   for (const { es, name, handler } of runtime.boundEvents.splice(0)) {
@@ -1452,6 +1500,7 @@ export function onAutoDirectiveDisable() {
   runtime.chatChangedBound = false;
   document.getElementById(WAND_BTN_ID)?.remove?.();
   document.getElementById(OVERLAY_ID)?.remove?.();
+  document.getElementById(MODAL_ID)?.remove?.();
   try { delete globalThis.window?.__autoDirective; } catch { /* ignore */ }
 }
 
