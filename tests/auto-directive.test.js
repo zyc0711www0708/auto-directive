@@ -23,6 +23,7 @@ import {
   getActiveInstructionText,
   buildAppendedSuffix,
   scrubInstructionBlocks,
+  applyStealthToPromptChat,
   exportBackup,
   importBackup,
 } from '../core.js';
@@ -44,6 +45,7 @@ test('manifest, core.js and index.js versions match and disable hook is exported
   assert.equal(manifest.version, VERSION);
   assert.equal(manifest.js, 'index.js');
   assert.equal(manifest.css, 'style.css');
+  assert.equal(manifest.generate_interceptor, 'autoDirectiveInterceptor');
   assert.equal(manifest.homePage, `https://github.com/${UPDATE_REPO}`);
   assert.match(indexSrc, new RegExp(`const VERSION = '${VERSION.replaceAll('.', '\\.')}';`));
   assert.match(indexSrc, /export function onAutoDirectiveDisable\s*\(/);
@@ -301,4 +303,56 @@ test('modal and overlay mount as independent siblings with explicit top position
   assert.match(styleSrc, /#ad-modal\s*\{[\s\S]*?top:\s*54px\s*!important;/);
   assert.doesNotMatch(styleSrc, /translateY\(-50%\)/);
   assert.doesNotMatch(styleSrc, /#ad-overlay\s*\{[^}]*align-items:\s*center/);
+});
+
+test('applyStealthToPromptChat injects byte-identical stealth suffix without mutating original message objects', () => {
+  const stealthOld = buildAppendedSuffix('旧指令', true);
+  const visibleOld = buildAppendedSuffix('旧可见', false);
+  const orig0 = Object.freeze({ is_user: true, is_system: false, mes: `第一句${stealthOld}` });
+  const orig1 = Object.freeze({ is_user: false, is_system: false, mes: 'AI 回复' });
+  const orig2 = Object.freeze({ is_user: true, is_system: false, mes: `我带着他们走了${visibleOld}` });
+  const orig3 = Object.freeze({ is_user: true, is_system: true, mes: '系统伪装用户消息' });
+  const orig4 = Object.freeze({ is_user: false, is_system: false, mes: '末尾 AI 回复' });
+  const chat = [orig0, orig1, orig2, orig3, orig4];
+
+  const res = applyStealthToPromptChat(chat, '节奏慢一点\n别转场');
+  assert.deepEqual(res, { injected: true, targetIndex: 2, scrubbedCount: 2 });
+
+  // Original message objects remain completely untouched.
+  assert.equal(orig0.mes, `第一句${stealthOld}`);
+  assert.equal(orig2.mes, `我带着他们走了${visibleOld}`);
+  assert.notEqual(chat[0], orig0);
+  assert.notEqual(chat[2], orig2);
+  assert.equal(chat[0].mes, '第一句');
+  assert.equal(chat[2].mes, `我带着他们走了${buildAppendedSuffix('节奏慢一点\n别转场', true)}`);
+  assert.equal(chat[3], orig3, 'system message must be skipped as injection target');
+  assert.equal(chat[4], orig4, 'trailing assistant message must stay untouched');
+
+  // Empty activeText still scrubs stale blocks and reports injected: false.
+  const stale = Object.freeze({ is_user: true, mes: `你好${stealthOld}` });
+  const chatNoActive = [stale];
+  const resNoActive = applyStealthToPromptChat(chatNoActive, '   ');
+  assert.deepEqual(resNoActive, { injected: false, targetIndex: 0, scrubbedCount: 1 });
+  assert.equal(chatNoActive[0].mes, '你好');
+  assert.equal(stale.mes, `你好${stealthOld}`);
+
+  // Edge cases: empty chat, no user message, empty user message text.
+  assert.deepEqual(applyStealthToPromptChat([], '规则'), { injected: false, targetIndex: -1, scrubbedCount: 0 });
+  assert.deepEqual(
+    applyStealthToPromptChat([{ is_user: false, mes: 'hi' }], '规则'),
+    { injected: false, targetIndex: -1, scrubbedCount: 0 },
+  );
+  const emptyUser = [Object.freeze({ is_user: true, mes: '   ' })];
+  assert.deepEqual(applyStealthToPromptChat(emptyUser, '规则'), { injected: true, targetIndex: 0, scrubbedCount: 0 });
+  assert.equal(emptyUser[0].mes, buildAppendedSuffix('规则', true).trimStart());
+});
+
+test('index.js wires generate_interceptor lifecycle cleanly and keeps stealth mode out of send_textarea', () => {
+  assert.match(indexSrc, /const INTERCEPTOR_NAME = 'autoDirectiveInterceptor';/);
+  assert.match(indexSrc, /async function autoDirectiveInterceptor\s*\(/);
+  assert.match(indexSrc, /if\s*\(type === 'quiet' \|\| type === 'impersonate'\)\s*return;/);
+  assert.match(indexSrc, /globalThis\[INTERCEPTOR_NAME\] = autoDirectiveInterceptor;/);
+  assert.match(indexSrc, /delete globalThis\[INTERCEPTOR_NAME\];/);
+  assert.match(indexSrc, /if\s*\(store\.stealthMode\)\s*\{[\s\S]*?return false;/);
+  assert.match(indexSrc, /buildAppendedSuffix\(activeText,\s*false\)/);
 });

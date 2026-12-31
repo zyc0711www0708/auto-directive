@@ -20,6 +20,7 @@ import {
   getActiveInstructionText,
   buildAppendedSuffix,
   scrubInstructionBlocks,
+  applyStealthToPromptChat,
   exportBackup,
   importBackup,
 } from './core.js';
@@ -32,7 +33,8 @@ import {
   runSelfUpdate,
 } from './self-update.js';
 
-const VERSION = '1.0.1';
+const VERSION = '1.0.2';
+const INTERCEPTOR_NAME = 'autoDirectiveInterceptor';
 const WAND_BTN_ID = 'ad-menu-btn';
 const WAND_LIVE_FLAG = '__adWandLive';
 const OVERLAY_ID = 'ad-overlay';
@@ -43,6 +45,7 @@ const runtime = {
   disabled: false,
   lastCharacterKey: '',
   lastAppendAt: 0,
+  lastInject: null,
   searchOpen: false,
   groupMenuOpen: false,
   editingId: null,
@@ -203,7 +206,7 @@ function buildModalDOM() {
           <button type="button" class="ad-live-pill" id="ad-btn-live" title="点击预览本次实际注入内容">生效 0 条</button>
         </div>
         <div class="ad-header-right">
-          <label class="ad-stealth-toggle" title="开启后以 HTML 注释形式隐身附加在用户消息末尾">
+          <label class="ad-stealth-toggle" title="开启后通过酒馆官方拦截器在发给 AI 前隐形注入，气泡与输入框完全不显示">
             <input type="checkbox" id="ad-chk-stealth" />
             <span>隐身</span>
           </label>
@@ -463,7 +466,7 @@ function bindModalEvents(overlay, modal) {
     const store = getStore();
     store.stealthMode = Boolean(e.target.checked);
     saveSettings();
-    notifyToast(store.stealthMode ? '已切到隐身发送（HTML 注释）' : '已切到可见发送（引用块）');
+    notifyToast(store.stealthMode ? '已切到真·隐身发送（气泡完全不显示，发给 AI 时隐形注入）' : '已切到可见发送（引用块显示在消息末尾）');
   });
 
   q('#ad-btn-search-toggle').addEventListener('click', () => {
@@ -1206,6 +1209,12 @@ function openMoveSheet(item) {
   modal.querySelector('#ad-sheet-move').hidden = false;
 }
 
+function formatTime(ts) {
+  const d = new Date(ts);
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function openPreviewSheet() {
   const modal = ensureModalMounted();
   if (!modal) return;
@@ -1214,8 +1223,17 @@ function openPreviewSheet() {
   const active = store.items.filter(i => isItemActiveForChar(i, charCtx) && String(i.text).trim());
   const text = getActiveInstructionText(store, charCtx);
   const suffix = text ? buildAppendedSuffix(text, store.stealthMode) : '';
-  modal.querySelector('#ad-preview-meta').textContent =
-    `当前角色：${charCtx.name} · 生效 ${active.length} 条 · 模式：${store.stealthMode ? '隐身 HTML 注释' : '可见引用块'}`;
+  const metaEl = modal.querySelector('#ad-preview-meta');
+  const lines = [
+    `当前角色：${charCtx.name} · 生效 ${active.length} 条 · 模式：${store.stealthMode ? '真·隐身拦截注入（气泡不显示）' : '可见引用块'}`,
+  ];
+  if (runtime.lastInject) {
+    lines.push(`最近一次隐身注入：${formatTime(runtime.lastInject.at)} · 已注入 ${runtime.lastInject.count} 条（${runtime.lastInject.type}）`);
+  } else if (store.stealthMode) {
+    lines.push('本次刷新后尚未触发发送；发送或重生成后可在此查看注入回执，也可在消息菜单「查看提示词」核对。');
+  }
+  metaEl.style.whiteSpace = 'pre-line';
+  metaEl.textContent = lines.join('\n');
   modal.querySelector('#ad-preview-out').textContent = suffix
     ? `你的正常消息正文...${suffix}`
     : '（当前没有任何生效指令，发送消息时不会附加任何内容。）';
@@ -1316,21 +1334,55 @@ function ensureWandButton() {
 function scrubChatHistory() {
   const ctx = getContext();
   if (!Array.isArray(ctx?.chat)) return false;
-  let changed = false;
-  for (const msg of ctx.chat) {
+  const changedIndices = [];
+  for (let i = 0; i < ctx.chat.length; i++) {
+    const msg = ctx.chat[i];
     if (!msg || msg.is_user !== true || typeof msg.mes !== 'string') continue;
     const next = scrubInstructionBlocks(msg.mes);
     if (next !== msg.mes) {
       msg.mes = next;
-      changed = true;
+      changedIndices.push(i);
     }
   }
-  if (changed) {
+  if (changedIndices.length > 0) {
     ctx.saveChatDebounced?.();
     globalThis.window?.saveChatDebounced?.();
     document.querySelectorAll('#chat .aia-stealth-cmd, #chat .aia-visible-cmd, #chat aia-cmd').forEach(n => n.remove?.());
+    for (const idx of changedIndices) {
+      try {
+        ctx.updateMessageBlock?.(idx, ctx.chat[idx]);
+      } catch { /* ignore */ }
+    }
+    return true;
   }
-  return changed;
+  return false;
+}
+
+/**
+ * SillyTavern 官方 generate_interceptor 入口（manifest.json 注册）。
+ * 隐身模式下仅改发给 AI 的临时 chat 副本，聊天记录与气泡完全保持干净。
+ */
+async function autoDirectiveInterceptor(chat, contextSize, abort, type) {
+  try {
+    if (runtime.disabled || !isContextReady()) return;
+    if (type === 'quiet' || type === 'impersonate') return;
+    const store = getStore();
+    if (!store.stealthMode) return;
+    const charCtx = currentCharCtx();
+    const activeItems = store.items.filter(i => isItemActiveForChar(i, charCtx) && String(i.text).trim());
+    const activeText = getActiveInstructionText(store, charCtx);
+    const res = applyStealthToPromptChat(chat, activeText);
+    if (res.injected) {
+      runtime.lastInject = {
+        at: Date.now(),
+        count: activeItems.length,
+        type: String(type || 'normal'),
+        targetIndex: res.targetIndex,
+      };
+    }
+  } catch (err) {
+    console.error('[自动指令] 隐身拦截器异常', err);
+  }
 }
 
 function appendInstructionsToInput() {
@@ -1339,19 +1391,33 @@ function appendInstructionsToInput() {
   const input = document.getElementById('send_textarea');
   if (!input) return false;
   const raw = String(input.value ?? '');
-  const trimmedEnd = raw.trimEnd();
-  if (!trimmedEnd) return false;
+  if (!raw.trimEnd()) return false;
 
   const store = getStore();
+  if (store.stealthMode) {
+    // 真·隐身模式：绝不往输入框或消息正文塞注释，交由 autoDirectiveInterceptor 在发给 AI 前注入
+    const cleanedInput = scrubInstructionBlocks(raw);
+    if (cleanedInput !== raw) {
+      input.value = cleanedInput;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    scrubChatHistory();
+    runtime.lastAppendAt = now;
+    return false;
+  }
+
   const activeText = getActiveInstructionText(store, currentCharCtx());
   if (!activeText) return false;
 
+  const cleanUserText = scrubInstructionBlocks(raw).trimEnd();
+  if (!cleanUserText) return false;
+
   scrubChatHistory();
 
-  const suffix = buildAppendedSuffix(activeText, store.stealthMode);
+  const suffix = buildAppendedSuffix(activeText, false);
   if (!suffix) return false;
 
-  input.value = `${trimmedEnd}${suffix}`;
+  input.value = `${cleanUserText}${suffix}`;
   input.dispatchEvent(new Event('input', { bubbles: true }));
   runtime.lastAppendAt = now;
   return true;
@@ -1440,6 +1506,8 @@ function exposeDiagnostics() {
         items: store.items.length,
         activeCount: store.items.filter(i => isItemActiveForChar(i, charCtx) && String(i.text).trim()).length,
         stealthMode: store.stealthMode,
+        interceptorReady: typeof globalThis[INTERCEPTOR_NAME] === 'function',
+        lastInject: runtime.lastInject ? { ...runtime.lastInject } : null,
         char: charCtx,
         update: { ...runtime.update },
       };
@@ -1449,6 +1517,7 @@ function exposeDiagnostics() {
 
 function initExtension() {
   if (runtime.disabled || runtime.initialized || !isContextReady()) return;
+  globalThis[INTERCEPTOR_NAME] = autoDirectiveInterceptor;
   const store = getStore();
   runtime.lastCharacterKey = currentCharCtx().keys.join('|');
   bindGlobalListeners();
@@ -1501,8 +1570,12 @@ export function onAutoDirectiveDisable() {
   document.getElementById(WAND_BTN_ID)?.remove?.();
   document.getElementById(OVERLAY_ID)?.remove?.();
   document.getElementById(MODAL_ID)?.remove?.();
+  runtime.lastInject = null;
+  try { delete globalThis[INTERCEPTOR_NAME]; } catch { /* ignore */ }
   try { delete globalThis.window?.__autoDirective; } catch { /* ignore */ }
 }
+
+globalThis[INTERCEPTOR_NAME] = autoDirectiveInterceptor;
 
 if (globalThis.window?.eventSource && globalThis.window?.event_types?.APP_READY) {
   globalThis.window.eventSource.on(globalThis.window.event_types.APP_READY, initExtension);

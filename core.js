@@ -1,4 +1,4 @@
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 export const STORE_KEY = 'auto_directive_v1';
 export const LEGACY_STORE_KEY = 'auto_instruction_appender';
 export const UNGROUPED_ID = 'grp_ungrouped';
@@ -429,6 +429,53 @@ export function scrubInstructionBlocks(text) {
     .replace(RE_VISIBLE_BLOCK, '')
     .replace(RE_LEGACY_DIV, '')
     .replace(RE_LEGACY_TAG, '');
+}
+
+/**
+ * 仅在 SillyTavern 生成前传入的临时 chat 副本上执行隐身注入（绝不原地修改原消息对象）。
+ * - 清理所有用户消息里的历史残留指令块；
+ * - 将当前生效指令按隐身格式追加到最后一条非系统用户消息末尾；
+ * - 原地替换数组槽位为浅拷贝 `{ ...m, mes }`，即使宿主传浅拷贝也不会污染 ctx.chat。
+ */
+export function applyStealthToPromptChat(chat, activeText) {
+  if (!Array.isArray(chat) || chat.length === 0) {
+    return { injected: false, targetIndex: -1, scrubbedCount: 0 };
+  }
+
+  let lastUserIdx = -1;
+  for (let i = chat.length - 1; i >= 0; i--) {
+    const m = chat[i];
+    if (m && m.is_user === true && !m.is_system && typeof m.mes === 'string') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  if (lastUserIdx === -1) {
+    return { injected: false, targetIndex: -1, scrubbedCount: 0 };
+  }
+
+  let scrubbedCount = 0;
+  for (let i = 0; i < chat.length; i++) {
+    const m = chat[i];
+    if (!m || m.is_user !== true || typeof m.mes !== 'string') continue;
+    const cleaned = scrubInstructionBlocks(m.mes);
+    if (cleaned !== m.mes) {
+      chat[i] = { ...m, mes: cleaned };
+      scrubbedCount++;
+    }
+  }
+
+  const cleanActive = String(activeText ?? '').trim();
+  if (!cleanActive) {
+    return { injected: false, targetIndex: lastUserIdx, scrubbedCount };
+  }
+
+  const target = chat[lastUserIdx];
+  const baseMes = scrubInstructionBlocks(target.mes).trimEnd();
+  const suffix = buildAppendedSuffix(cleanActive, true);
+  const nextMes = baseMes ? `${baseMes}${suffix}` : suffix.trimStart();
+  chat[lastUserIdx] = { ...target, mes: nextMes };
+  return { injected: true, targetIndex: lastUserIdx, scrubbedCount };
 }
 
 export function exportBackup(store) {
